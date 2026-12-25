@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
@@ -39,7 +41,7 @@ public class MainActivity extends Activity {
     private EditText ipBox;
     private TextView logView;
     private ScrollView scroll;
-    private Button installBtn, removeBtn;
+    private Button installBtn, removeBtn, updateBtn;
     private volatile boolean busy = false;
 
     @Override
@@ -66,6 +68,13 @@ public class MainActivity extends Activity {
         help.setTextColor(Color.DKGRAY);
         help.setPadding(0, pad / 2, 0, pad / 2);
         root.addView(help);
+
+        updateBtn = new Button(this);
+        updateBtn.setVisibility(View.GONE);
+        updateBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { startUpdate(); }
+        });
+        root.addView(updateBtn);
 
         ipBox = new EditText(this);
         ipBox.setHint("TV IP address, like 192.168.4.37");
@@ -100,6 +109,101 @@ public class MainActivity extends Activity {
         root.addView(scroll, lp);
 
         setContentView(root);
+        checkForUpdate();
+    }
+
+    // ---- self-update ----
+
+    static final String INSTALLER_REL = "https://github.com/gblanchard77-beep/tv-cleanse/releases/download/installer-v1";
+
+    private int myVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** On start: look for a newer version and show an Update button if there is one. */
+    private void checkForUpdate() {
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    final int latest = Integer.parseInt(new String(readAll(INSTALLER_REL + "/installer-version.txt")).trim());
+                    if (latest > myVersion()) {
+                        runOnUiThread(new Runnable() {
+                            public void run() {
+                                updateBtn.setText("New version available. Tap to update");
+                                updateBtn.setVisibility(View.VISIBLE);
+                            }
+                        });
+                    }
+                } catch (Throwable ignored) {
+                    // offline or no release yet: stay quiet
+                }
+            }
+        }).start();
+    }
+
+    private void startUpdate() {
+        if (busy) return;
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            log("Android needs your OK once: turn on \"Allow from this source\" for TV Cleanse Installer, then come back and tap Update again.");
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    android.net.Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        busy = true;
+        updateBtn.setEnabled(false);
+        installBtn.setEnabled(false);
+        removeBtn.setEnabled(false);
+        logView.setText("");
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    log("Downloading the new version...");
+                    File apk = new File(getCacheDir(), "tvcleanse-installer.apk");
+                    download(INSTALLER_REL + "/tvcleanse-installer.apk", apk);
+                    String want = new String(readAll(INSTALLER_REL + "/tvcleanse-installer.apk.sha256")).trim().split("\\s+")[0];
+                    if (!sha256(apk).equalsIgnoreCase(want)) {
+                        log("The download did not match its checksum. Stopping to be safe.");
+                        return;
+                    }
+                    log("Download checked OK. Android will now ask you to confirm the update.");
+                    android.content.pm.PackageInstaller pi = getPackageManager().getPackageInstaller();
+                    android.content.pm.PackageInstaller.SessionParams sp =
+                            new android.content.pm.PackageInstaller.SessionParams(
+                                    android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                    int id = pi.createSession(sp);
+                    android.content.pm.PackageInstaller.Session session = pi.openSession(id);
+                    try (java.io.OutputStream out = session.openWrite("tvcleanse", 0, apk.length());
+                         java.io.InputStream in = new java.io.FileInputStream(apk)) {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        session.fsync(out);
+                    }
+                    Intent cb = new Intent(MainActivity.this, InstallReceiver.class);
+                    int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT;
+                    if (Build.VERSION.SDK_INT >= 31) flags |= android.app.PendingIntent.FLAG_MUTABLE;
+                    android.app.PendingIntent pending = android.app.PendingIntent.getBroadcast(MainActivity.this, id, cb, flags);
+                    session.commit(pending.getIntentSender());
+                    log("If nothing appears, check the notification shade for the update prompt.");
+                } catch (Throwable t) {
+                    log("Update failed: " + t);
+                    log("If it says the signature does not match, uninstall this app once and install the new one from the download link. After that, updates work from inside the app.");
+                } finally {
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            busy = false;
+                            updateBtn.setEnabled(true);
+                            installBtn.setEnabled(true);
+                            removeBtn.setEnabled(true);
+                        }
+                    });
+                }
+            }
+        }).start();
     }
 
     private void start(final boolean install) {

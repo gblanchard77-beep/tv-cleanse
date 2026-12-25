@@ -27,15 +27,35 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - name: Signing key (same key every build, so the app can update itself)
+        env:
+          KS: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/tvcleanse.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/tvcleanse.jks" >> "$GITHUB_ENV"
+            echo "Using the stable signing key."
+          else
+            echo "No stable key set: using a throwaway debug key (updates in place will not work)."
+          fi
       - name: Build
         working-directory: installer
+        env:
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
         run: gradle --no-daemon assembleDebug
-      - name: Name the APK
-        run: cp installer/app/build/outputs/apk/debug/app-debug.apk tvcleanse-installer.apk
+      - name: Name the APK, checksum and version
+        run: |
+          cp installer/app/build/outputs/apk/debug/app-debug.apk tvcleanse-installer.apk
+          sha256sum tvcleanse-installer.apk > tvcleanse-installer.apk.sha256
+          grep -oP 'versionCode \K[0-9]+' installer/app/build.gradle > installer-version.txt
+          cat installer-version.txt
       - uses: actions/upload-artifact@v4
         with:
           name: tvcleanse-installer
-          path: tvcleanse-installer.apk
+          path: |
+            tvcleanse-installer.apk
+            tvcleanse-installer.apk.sha256
+            installer-version.txt
       - name: Publish (separate from the home screen release, never marked latest)
         if: github.event.inputs.release_tag != ''
         env:
@@ -43,9 +63,9 @@ jobs:
           TAG: ${{ github.event.inputs.release_tag }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" tvcleanse-installer.apk --clobber
+            gh release upload "$TAG" tvcleanse-installer.apk tvcleanse-installer.apk.sha256 installer-version.txt --clobber
           else
-            gh release create "$TAG" tvcleanse-installer.apk --title "Phone installer $TAG" \
+            gh release create "$TAG" tvcleanse-installer.apk tvcleanse-installer.apk.sha256 installer-version.txt --title "Phone installer $TAG" \
               --notes "TV Cleanse Installer for Android phones. Install this APK on your phone." \
               --latest=false --target "$GITHUB_SHA"
           fi
