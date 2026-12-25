@@ -91,6 +91,19 @@ set "SDK=0"
 for /f "tokens=*" %%a in ('"%ADB%" -s %TV% shell getprop ro.build.version.sdk') do set "SDK=%%a"
 set "SDK=!SDK: =!"
 for /f "tokens=* delims=" %%a in ("!SDK!") do set "SDK=%%a"
+rem Safety net: if you do not confirm at the end, the TV puts itself back after about 4 minutes.
+set "PREV="
+for /f "tokens=*" %%a in ('"%ADB%" -s %TV% shell settings get secure enabled_accessibility_services') do set "PREV=%%a"
+set "PREV=!PREV: =!"
+if /i "!PREV!"=="null" set "PREV="
+set "RESTORE=settings delete secure enabled_accessibility_services"
+if defined PREV set "RESTORE=settings put secure enabled_accessibility_services !PREV!"
+set "CMDS=sleep 240; if [ ! -f /data/local/tmp/tvc_ok ]; then cmd role remove-role-holder --user 0 android.app.role.HOME %PKG%; !RESTORE!; input keyevent KEYCODE_HOME; fi"
+"%ADB%" -s %TV% shell rm -f /data/local/tmp/tvc_ok >nul 2>&1
+"%ADB%" -s %TV% shell "nohup setsid sh -c '!CMDS!' </dev/null >/dev/null 2>&1 &"
+timeout /t 2 /nobreak >nul
+echo  Safety net is ON.
+
 "%ADB%" -s %TV% shell cmd role add-role-holder --user 0 android.app.role.HOME %PKG% >nul 2>&1
 
 rem Google TV always keeps its own Home button, so also switch on our helper.
@@ -128,9 +141,25 @@ goto :chk
 timeout /t 2 /nobreak >nul
 "%ADB%" -s %TV% shell input keyevent KEYCODE_HOME >nul
 echo.
+echo  Look at the TV and press Home on the remote.
+echo  Do you see the TV Cleanse screen with your apps?
+echo  (If you do not answer in 3 minutes, the TV goes back to normal by itself.)
+choice /c YN /t 180 /d N /m " Y = yes keep it, N = no put the TV back"
+if errorlevel 2 goto :revert
+"%ADB%" -s %TV% shell touch /data/local/tmp/tvc_ok >nul 2>&1
+echo.
 echo  ===== DONE =====
-echo  Press the Home button on the TV remote. You should see TV Cleanse.
-echo  If it still shows the old screen, press Home once more.
+echo  TV Cleanse is your home screen. If it shows the old screen once, press Home again.
+echo  Last step: on the TV, turn USB debugging and Network debugging OFF.
+goto :end
+
+:revert
+"%ADB%" -s %TV% shell touch /data/local/tmp/tvc_ok >nul 2>&1
+"%ADB%" -s %TV% shell cmd role remove-role-holder --user 0 android.app.role.HOME %PKG% >nul 2>&1
+"%ADB%" -s %TV% shell settings delete secure enabled_accessibility_services >nul 2>&1
+"%ADB%" -s %TV% shell input keyevent KEYCODE_HOME >nul
+echo.
+echo  The TV is back to its normal home screen. Nothing was uninstalled. You can try again.
 goto :end
 
 :remove

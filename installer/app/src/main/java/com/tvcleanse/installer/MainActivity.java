@@ -209,6 +209,9 @@ public class MainActivity extends Activity {
                 d.install(apk);
             }
 
+            // Safety net: if you don't confirm at the end, the TV puts itself back after about 4 minutes.
+            armWatchdog(d);
+
             sh(d, "cmd role add-role-holder --user 0 android.app.role.HOME " + PKG);
 
             // Google TV keeps its own Home button, so also turn on our helper.
@@ -233,12 +236,79 @@ public class MainActivity extends Activity {
             sh(d, "input keyevent KEYCODE_HOME");
 
             log("");
-            log("DONE. Press Home on the TV remote. You should see TV Cleanse.");
-            log("If it still shows the old screen, press Home once more.");
-            log("Last step: on the TV, turn USB debugging and Network debugging OFF.");
+            log("Look at the TV now. Press Home on the remote.");
+            log("Safety net is ON: if you don't answer in a few minutes, the TV goes back to normal by itself.");
+            boolean ok = askSeen();
+            if (ok) {
+                sh(d, "touch " + OK_FILE);
+                log("");
+                log("DONE. TV Cleanse is your home screen.");
+                log("If it still shows the old screen once, press Home again.");
+                log("Last step: on the TV, turn USB debugging and Network debugging OFF.");
+            } else {
+                log("Putting the TV back to normal...");
+                sh(d, "touch " + OK_FILE);
+                revertNow(d);
+                log("Done. The TV is back to its normal home screen. Nothing was uninstalled; you can try again.");
+            }
         } finally {
             try { d.close(); } catch (Exception ignored) { }
         }
+    }
+
+    static final String OK_FILE = "/data/local/tmp/tvc_ok";
+    static final String WD_FILE = "/data/local/tmp/tvc_wd.sh";
+
+    /** Writes and starts a small script on the TV that undoes our Home changes unless OK_FILE appears. */
+    private void armWatchdog(Dadb d) throws Exception {
+        String prev = sh(d, "settings get secure enabled_accessibility_services");
+        if (prev.equals("null")) prev = "";
+        String restore = prev.isEmpty()
+                ? "settings delete secure enabled_accessibility_services"
+                : "settings put secure enabled_accessibility_services '" + prev.replace("'", "") + "'";
+        String script = "#!/system/bin/sh\n"
+                + "sleep 240\n"
+                + "if [ ! -f " + OK_FILE + " ]; then\n"
+                + "  cmd role remove-role-holder --user 0 android.app.role.HOME " + PKG + "\n"
+                + "  " + restore + "\n"
+                + "  input keyevent KEYCODE_HOME\n"
+                + "fi\n"
+                + "rm -f " + WD_FILE + "\n";
+        String b64 = android.util.Base64.encodeToString(script.getBytes("UTF-8"), android.util.Base64.NO_WRAP);
+        sh(d, "rm -f " + OK_FILE);
+        sh(d, "echo " + b64 + " | base64 -d > " + WD_FILE);
+        d.shell("nohup setsid sh " + WD_FILE + " </dev/null >/dev/null 2>&1 &");
+        log("Safety net armed.");
+    }
+
+    /** Undo the Home change right now (same steps the watchdog runs). */
+    private void revertNow(Dadb d) throws Exception {
+        sh(d, "cmd role remove-role-holder --user 0 android.app.role.HOME " + PKG);
+        sh(d, "settings delete secure enabled_accessibility_services");
+        sh(d, "input keyevent KEYCODE_HOME");
+    }
+
+    /** Asks on the phone: do you see TV Cleanse on the TV? Waits up to about 200 seconds. */
+    private boolean askSeen() throws Exception {
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        final boolean[] answer = { false };
+        runOnUiThread(new Runnable() {
+            public void run() {
+                new android.app.AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Do you see TV Cleanse?")
+                        .setMessage("Press Home on the TV remote. Do you see the TV Cleanse screen with your apps?")
+                        .setCancelable(false)
+                        .setPositiveButton("Yes, keep it", new android.content.DialogInterface.OnClickListener() {
+                            public void onClick(android.content.DialogInterface di, int w) { answer[0] = true; latch.countDown(); }
+                        })
+                        .setNegativeButton("No, put the TV back", new android.content.DialogInterface.OnClickListener() {
+                            public void onClick(android.content.DialogInterface di, int w) { answer[0] = false; latch.countDown(); }
+                        })
+                        .show();
+            }
+        });
+        if (!latch.await(200, java.util.concurrent.TimeUnit.SECONDS)) return false;
+        return answer[0];
     }
 
     private boolean waitBound(Dadb d) throws Exception {
