@@ -44,72 +44,163 @@ public class MainActivity extends Activity {
     private Button installBtn, removeBtn, updateBtn;
     private volatile boolean busy = false;
 
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private android.graphics.drawable.GradientDrawable box(int fill, int radiusDp, int strokeColor) {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setColor(fill);
+        g.setCornerRadius(dp(radiusDp));
+        if (strokeColor != 0) g.setStroke(dp(1), strokeColor);
+        return g;
+    }
+
+    private Button bigButton(String text, int fill, int textColor, int stroke) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(17);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTextColor(textColor);
+        b.setBackground(box(fill, 14, stroke));
+        b.setStateListAnimator(null);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(54));
+        lp.topMargin = dp(10);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        final int NAVY = Color.parseColor("#0F172A");
+        final int GREEN = Color.parseColor("#22C55E");
+        final int SLATE = Color.parseColor("#475569");
+        final int PAGE = Color.parseColor("#F1F5F9");
+
+        ScrollView page = new ScrollView(this);
+        page.setBackgroundColor(PAGE);
+        page.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(pad, pad * 2, pad, pad);
-        root.setBackgroundColor(Color.WHITE);
+        root.setPadding(dp(18), dp(40), dp(18), dp(24));
+        page.addView(root);
 
+        // header
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.VERTICAL);
+        head.setBackground(box(NAVY, 20, 0));
+        head.setPadding(dp(20), dp(18), dp(20), dp(18));
         TextView title = new TextView(this);
-        title.setText("TV Cleanse Installer");
-        title.setTextSize(24);
+        title.setText("TV Cleanse");
+        title.setTextSize(28);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(Color.BLACK);
-        root.addView(title);
+        title.setTextColor(Color.WHITE);
+        head.addView(title);
+        TextView sub = new TextView(this);
+        sub.setText("Installer  \u2022  version " + myVersionName());
+        sub.setTextSize(14);
+        sub.setTextColor(Color.parseColor("#94A3B8"));
+        head.addView(sub);
+        TextView tag = new TextView(this);
+        tag.setText("A simple home screen for your TV, from your phone.");
+        tag.setTextSize(15);
+        tag.setTextColor(Color.parseColor("#CBD5E1"));
+        tag.setPadding(0, dp(8), 0, 0);
+        head.addView(tag);
+        root.addView(head);
 
-        TextView help = new TextView(this);
-        help.setText("1. On the TV: Settings > Network, find the IP address. Turn on Developer options, then USB debugging and Network debugging.\n"
-                + "2. Phone and TV must be on the same Wi-Fi.\n"
-                + "3. Type the IP below and tap Install. When the TV asks \"Allow debugging?\", tick Always allow and press OK.");
-        help.setTextColor(Color.DKGRAY);
-        help.setPadding(0, pad / 2, 0, pad / 2);
-        root.addView(help);
-
-        updateBtn = new Button(this);
+        // update banner
+        updateBtn = bigButton("New version available. Tap to update", GREEN, Color.WHITE, 0);
         updateBtn.setVisibility(View.GONE);
         updateBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { startUpdate(); }
         });
         root.addView(updateBtn);
 
+        // steps card
+        LinearLayout steps = new LinearLayout(this);
+        steps.setOrientation(LinearLayout.VERTICAL);
+        steps.setBackground(box(Color.WHITE, 16, Color.parseColor("#E2E8F0")));
+        steps.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sp.topMargin = dp(14);
+        steps.setLayoutParams(sp);
+        TextView st = new TextView(this);
+        st.setText("Before you start");
+        st.setTextSize(16);
+        st.setTypeface(Typeface.DEFAULT_BOLD);
+        st.setTextColor(NAVY);
+        steps.addView(st);
+        TextView body = new TextView(this);
+        body.setText("1.  On the TV, turn on Developer options, then USB debugging and Network debugging.\n"
+                + "2.  Phone and TV on the same Wi-Fi.\n"
+                + "3.  Type the TV's IP address (TV Settings > Network) below.\n"
+                + "4.  Tap Install. When the TV asks \"Allow debugging?\", tick Always allow and press OK.");
+        body.setTextSize(14);
+        body.setTextColor(SLATE);
+        body.setLineSpacing(0, 1.2f);
+        body.setPadding(0, dp(6), 0, 0);
+        steps.addView(body);
+        root.addView(steps);
+
+        // IP field
         ipBox = new EditText(this);
         ipBox.setHint("TV IP address, like 192.168.4.37");
         ipBox.setInputType(InputType.TYPE_CLASS_PHONE);
         ipBox.setSingleLine(true);
-        SharedPreferences sp = getSharedPreferences("tv", MODE_PRIVATE);
-        ipBox.setText(sp.getString("ip", ""));
+        ipBox.setTextSize(18);
+        ipBox.setTextColor(NAVY);
+        ipBox.setBackground(box(Color.WHITE, 14, Color.parseColor("#CBD5E1")));
+        ipBox.setPadding(dp(16), dp(14), dp(16), dp(14));
+        SharedPreferences prefs = getSharedPreferences("tv", MODE_PRIVATE);
+        ipBox.setText(prefs.getString("ip", ""));
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ip.topMargin = dp(14);
+        ipBox.setLayoutParams(ip);
         root.addView(ipBox);
 
-        installBtn = new Button(this);
-        installBtn.setText("Install home screen");
+        installBtn = bigButton("Install home screen", NAVY, Color.WHITE, 0);
         installBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { start(true); }
         });
         root.addView(installBtn);
 
-        removeBtn = new Button(this);
-        removeBtn.setText("Remove it (put the TV back)");
+        removeBtn = bigButton("Remove it (put the TV back)", Color.WHITE, NAVY, Color.parseColor("#CBD5E1"));
         removeBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { start(false); }
         });
         root.addView(removeBtn);
 
+        // log card
         scroll = new ScrollView(this);
+        scroll.setBackground(box(Color.WHITE, 16, Color.parseColor("#E2E8F0")));
+        scroll.setPadding(dp(14), dp(12), dp(14), dp(12));
         logView = new TextView(this);
-        logView.setTextColor(Color.BLACK);
+        logView.setTextColor(NAVY);
         logView.setTextSize(14);
-        logView.setPadding(0, pad, 0, 0);
+        logView.setLineSpacing(0, 1.15f);
         scroll.addView(logView);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(200));
+        lp.topMargin = dp(14);
         root.addView(scroll, lp);
 
-        setContentView(root);
+        setContentView(page);
         checkForUpdate();
+    }
+
+    private String myVersionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "?";
+        }
     }
 
     // ---- self-update ----
